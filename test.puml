@@ -1,0 +1,46 @@
+@startuml
+title Quy trình nghiệp vụ thực hiện thí nghiệm
+
+start
+
+:lọc hoặc tìm kiếm theo từ khóa của thí nghiệm;
+
+:hiển thị danh sách thí nghiệm phù hợp -> User chọn một thí nghiệm;
+
+:Thí nghiệm được mở ra, user tiến hành điều chỉnh các thông số thí nghiệm;
+
+repeat
+    :Điều chỉnh các tham số của thí nghiệm(R, U, g, v,...);
+    :Cập nhật 1 vài số liệu cố định (nếu có);
+
+    if (Nhấn "Đặt lại"?) then (Có)
+        :Khôi phục vị trí/trạng thái của thí nghiệm ban đầu;
+    endif
+
+    :Nhấn "Chạy" -> Hệ thống mô phỏng thí nghiệm, các giá trị tức thời, đồ thị;
+
+    if (Ghi số liệu?) then (Có)
+        :Nhấn "Ghi số liệu -> Hệ thống tự thêm bản ghi vào\nBảng số liệu;
+        note left
+        Bảng số liệu: (ví dụ)
+        | Lần đo | U | I | R |
+        |--------|---|---|---|
+        | 1      |10V|1A|10Ω|
+        | 2      |12V|1.2A|10Ω|
+        Lưu trữ kết quả các lần đo
+        end note
+    endif
+
+repeat while (Thực hiện lần đo khác?) is (Có)
+
+if (Lưu phiên đo?) then (Có)
+    :Lưu toàn bộ bảng số liệu\nlên Server;
+endif
+
+if (Lưu vào "Thí nghiệm của tôi"?) then (Có)
+    :Lưu thí nghiệm;
+endif
+
+stop
+
+@enduml

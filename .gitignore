@@ -1,0 +1,24 @@
+# React
+japanese-learning/node_modules/
+japanese-learning/dist/
+
+# Python
+backend/venv/
+backend/.venv/
+backend/__pycache__/
+*.pyc
+
+# Environment
+.env
+backend/.env
+japanese-learning/.env
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+
+chinese-dictionary/
+*.puml
