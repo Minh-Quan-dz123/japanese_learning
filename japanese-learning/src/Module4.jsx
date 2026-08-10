@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { playSound } from "./sound";
+import * as XLSX from "xlsx";
 
 const API_URL = "http://localhost:8000/api/vocab"; 
 
@@ -17,6 +18,10 @@ export default function Module4() {
   // TÍNH NĂNG MỚI: State cho tính năng Sửa & Cảnh báo trùng
   const [editingId, setEditingId] = useState(null);
   const [duplicateWarning, setDuplicateWarning] = useState(null);
+
+  // --- TÍNH NĂNG MỚI: TÌM KIẾM & PHÂN TRANG ---
+  const [searchQuery, setSearchQuery] = useState("");
+  const [visibleCount, setVisibleCount] = useState(20);
 
   // --- STATE CHO TAB "SETUP QUIZ" ---
   const [percentRandom, setPercentRandom] = useState(20);
@@ -36,6 +41,44 @@ export default function Module4() {
       .then(data => setVocabList(data))
       .catch(err => console.error("Lỗi tải dữ liệu:", err));
   }, []);
+
+  // Reset về 20 item mỗi khi gõ tìm kiếm mới
+  useEffect(() => {
+    setVisibleCount(20);
+  }, [searchQuery]);
+
+  // ==========================================
+  // LOGIC TÌM KIẾM, PHÂN TRANG & XUẤT EXCEL
+  // ==========================================
+  const filteredVocabList = useMemo(() => {
+    let list = vocabList;
+    if (searchQuery.trim() !== "") {
+      const q = searchQuery.toLowerCase();
+      list = list.filter(v => 
+        v.word.toLowerCase().includes(q) ||
+        v.meanings.some(m => m.toLowerCase().includes(q)) ||
+        (v.notes && v.notes.toLowerCase().includes(q))
+      );
+    }
+    return list.sort((a, b) => b.difficulty - a.difficulty);
+  }, [vocabList, searchQuery]);
+
+  const visibleVocabList = filteredVocabList.slice(0, visibleCount);
+
+  const exportVocabToExcel = () => {
+    if (filteredVocabList.length === 0) return alert("Không có dữ liệu để xuất!");
+    const exportData = filteredVocabList.map(v => ({
+      "Từ vựng": v.word,
+      "Ý nghĩa": v.meanings.join(", "),
+      "Ghi chú": v.notes || "",
+      "Độ khó": v.difficulty,
+      "Ngày tạo": new Date(v.createdAt).toLocaleDateString("vi-VN")
+    }));
+    const worksheet = XLSX.utils.json_to_sheet(exportData);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, "TuVung");
+    XLSX.writeFile(workbook, "DanhSachTuVung.xlsx");
+  };
 
   // ==========================================
   // LOGIC DANH SÁCH & NẠP TỪ (CÓ SỬA & TRÙNG LẶP)
@@ -60,12 +103,12 @@ export default function Module4() {
       setDuplicateWarning({
         existingWord: existingWord,
         pendingWord: {
-          id: existingWord.id, // Dùng lại ID cũ để ghi đè
+          id: existingWord.id, 
           word: normalizedWord,
           meanings: meaningsArray,
           notes: notesInput.trim(),
-          difficulty: existingWord.difficulty, // Giữ nguyên độ khó
-          createdAt: existingWord.createdAt     // Giữ nguyên ngày tạo
+          difficulty: existingWord.difficulty, 
+          createdAt: existingWord.createdAt    
         }
       });
       return; 
@@ -97,7 +140,6 @@ export default function Module4() {
 
   const saveToDb = async (id, wordData, isEdit) => {
     try {
-      // MẸO: Xóa cái cũ trước rồi POST cái mới lên để cập nhật toàn bộ thông tin
       if (isEdit) {
         await fetch(`${API_URL}/${id}`, { method: "DELETE" });
       }
@@ -122,7 +164,6 @@ export default function Module4() {
     }
   };
 
-  // Hành động khi ấn "Sửa" ở Table
   const handleEditClick = (item) => {
     setWord(item.word);
     setMeaningsInput(item.meanings.join(", "));
@@ -136,7 +177,7 @@ export default function Module4() {
       const response = await fetch(`${API_URL}/${id}`, { method: "DELETE" });
       if (!response.ok) throw new Error("Lỗi khi xóa");
       setVocabList(vocabList.filter(v => v.id !== id));
-      if (editingId === id) resetForm(); // Hủy chế độ sửa nếu xóa chính nó
+      if (editingId === id) resetForm(); 
     } catch (error) { alert("Không thể xóa từ này!"); }
   };
 
@@ -352,6 +393,20 @@ export default function Module4() {
                 </div>
               )}
 
+              {/* --- THANH CÔNG CỤ: TÌM KIẾM & XUẤT EXCEL --- */}
+              <div className="flex justify-between items-center gap-4 mb-4">
+                <input 
+                  type="text" 
+                  placeholder="🔍 Tìm kiếm từ vựng, ý nghĩa, kanji, romaji..." 
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="border-2 p-2 rounded-lg focus:border-blue-500 outline-none flex-1 shadow-sm"
+                />
+                <button onClick={exportVocabToExcel} className="bg-green-600 text-white px-4 py-2 rounded-lg font-bold hover:bg-green-700 transition shadow-md whitespace-nowrap">
+                  📊 Xuất Excel
+                </button>
+              </div>
+
               {/* BẢNG TỪ VỰNG */}
               <div className="overflow-x-auto border rounded">
                 <table className="w-full text-left text-sm">
@@ -364,7 +419,7 @@ export default function Module4() {
                     </tr>
                   </thead>
                   <tbody>
-                    {[...vocabList].sort((a,b) => b.difficulty - a.difficulty).map(v => (
+                    {visibleVocabList.map(v => (
                       <tr key={v.id} className={`border-b last:border-0 transition ${editingId === v.id ? 'bg-yellow-50' : 'hover:bg-gray-50'}`}>
                         <td className="p-3 font-bold text-lg text-gray-800">{v.word}</td>
                         <td className="p-3">
@@ -380,9 +435,24 @@ export default function Module4() {
                         </td>
                       </tr>
                     ))}
+                    {visibleVocabList.length === 0 && (
+                      <tr><td colSpan="4" className="text-center p-4 text-gray-500">Không tìm thấy từ vựng nào!</td></tr>
+                    )}
                   </tbody>
                 </table>
               </div>
+
+              {/* NÚT TẢI THÊM (PHÂN TRANG) */}
+              {visibleCount < filteredVocabList.length && (
+                <div className="text-center mt-4">
+                  <button 
+                    onClick={() => setVisibleCount(prev => prev + 20)} 
+                    className="bg-gray-200 text-gray-700 px-6 py-2 rounded-full font-bold hover:bg-gray-300 transition shadow"
+                  >
+                    👇 Xem thêm 20 từ (Còn {filteredVocabList.length - visibleCount} từ)
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -487,7 +557,7 @@ export default function Module4() {
               {/* BẢNG THÔNG TIN TỪ VỰNG KHI ĐÚNG HOẶC SAI 2 LẦN */}
               {(qData.status === 'correct' || qData.status === 'wrong_final') && (
                 <div className={`mt-4 p-5 rounded-xl border animate-fade-in-up
-                    ${qData.status === 'correct' ? 'bg-green-50 border-green-200' : 'bg-red-50 border-red-200'}
+                  ${qData.status === 'correct' ? 'bg-green-50 border-green-200' : 'bg-red-50 border-red-200'}
                 `}>
                     <p className="font-bold text-gray-800 text-lg mb-2">
                         {qData.status === 'correct' ? '🎉 Chính xác!' : '😢 Rất tiếc, đáp án là:'}

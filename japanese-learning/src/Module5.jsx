@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { playSound } from "./sound";
+import * as XLSX from "xlsx";
 
 const API_URL = "http://localhost:8000/api/sentences"; 
 
@@ -13,6 +14,10 @@ export default function Module5() {
   const [jpSentence, setJpSentence] = useState("");
   const [vnTranslation, setVnTranslation] = useState("");
   const [notes, setNotes] = useState("");
+
+  // --- TÍNH NĂNG MỚI: TÌM KIẾM & PHÂN TRANG ---
+  const [searchQuery, setSearchQuery] = useState("");
+  const [visibleCount, setVisibleCount] = useState(20);
 
   // --- STATE TAB "SETUP QUIZ" ---
   const [percentRandom, setPercentRandom] = useState(20);
@@ -35,11 +40,49 @@ export default function Module5() {
       .catch(err => console.error("Lỗi tải câu:", err));
   }, []);
 
+  // Reset về 20 item mỗi khi gõ tìm kiếm mới
+  useEffect(() => {
+    setVisibleCount(20);
+  }, [searchQuery]);
+
+  // ==========================================
+  // LOGIC TÌM KIẾM, PHÂN TRANG & XUẤT EXCEL
+  // ==========================================
+  const filteredSentenceList = useMemo(() => {
+    let list = sentenceList;
+    if (searchQuery.trim() !== "") {
+      const q = searchQuery.toLowerCase();
+      list = list.filter(v => 
+        v.original.toLowerCase().includes(q) ||
+        v.translation.toLowerCase().includes(q) ||
+        (v.notes && v.notes.toLowerCase().includes(q))
+      );
+    }
+    return list.sort((a, b) => b.difficulty - a.difficulty);
+  }, [sentenceList, searchQuery]);
+
+  const visibleSentenceList = filteredSentenceList.slice(0, visibleCount);
+
+  const exportSentencesToExcel = () => {
+    if (filteredSentenceList.length === 0) return alert("Không có dữ liệu để xuất!");
+    const exportData = filteredSentenceList.map(v => ({
+      "Câu tiếng Nhật": v.original,
+      "Bản dịch": v.translation,
+      "Ghi chú": v.notes || "",
+      "Độ khó": v.difficulty,
+      "Ngày tạo": new Date(v.createdAt).toLocaleDateString("vi-VN")
+    }));
+    const worksheet = XLSX.utils.json_to_sheet(exportData);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, "NguPhap");
+    XLSX.writeFile(workbook, "KhoCauNguPhap.xlsx");
+  };
+
   // THÊM CÂU
   const handleAddSentence = async () => {
     if (!jpSentence || !vnTranslation) return;
     
-    // FIX TẠI ĐÂY: Nhận diện cả dấu cách tiếng Anh và dấu cách tiếng Nhật (Full-width space)
+    // Nhận diện cả dấu cách tiếng Anh và dấu cách tiếng Nhật (Full-width space)
     const blocks = jpSentence.split(/[\s ]+/).filter(b => b.trim() !== "");
     if (blocks.length < 2) {
       alert("Câu phải có ít nhất 2 từ (cách nhau bởi dấu cách)!");
@@ -156,7 +199,7 @@ export default function Module5() {
     const answerToCheck = qData.useHint ? qData.selectedBlocks.join(" ") : qData.userInput;
     if (!answerToCheck.trim()) return;
 
-    // FIX TẠI ĐÂY: Xóa bỏ tất cả loại dấu cách thừa khi so sánh
+    // Xóa bỏ tất cả loại dấu cách thừa khi so sánh
     const normalizedAns = answerToCheck.replace(/[\s ]+/g, ' ').trim().toLowerCase();
     const normalizedTarget = currentSent.original.replace(/[\s ]+/g, ' ').trim().toLowerCase();
 
@@ -254,6 +297,20 @@ export default function Module5() {
                 </div>
               </div>
 
+              {/* --- THANH CÔNG CỤ: TÌM KIẾM & XUẤT EXCEL --- */}
+              <div className="flex justify-between items-center gap-4 mb-4 mt-2">
+                <input 
+                  type="text" 
+                  placeholder="🔍 Tìm kiếm câu tiếng Nhật, bản dịch, chú thích..." 
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="border-2 p-2 rounded-lg focus:border-teal-500 outline-none flex-1 shadow-sm"
+                />
+                <button onClick={exportSentencesToExcel} className="bg-green-600 text-white px-4 py-2 rounded-lg font-bold hover:bg-green-700 transition shadow-md whitespace-nowrap">
+                  📊 Xuất Excel
+                </button>
+              </div>
+
               <div className="overflow-x-auto border rounded">
                 <table className="w-full text-left text-sm">
                   <thead className="bg-gray-100 border-b">
@@ -265,7 +322,7 @@ export default function Module5() {
                     </tr>
                   </thead>
                   <tbody>
-                    {[...sentenceList].sort((a,b) => b.difficulty - a.difficulty).map(v => (
+                    {visibleSentenceList.map(v => (
                       <tr key={v.id} className="hover:bg-gray-50 border-b last:border-0 transition">
                         <td className="p-3 font-bold text-teal-800">{v.original}</td>
                         <td className="p-3">
@@ -276,9 +333,24 @@ export default function Module5() {
                         <td className="p-3 text-center"><button onClick={() => deleteSentence(v.id)} className="text-red-500 hover:bg-red-500 hover:text-white border border-red-500 px-2 py-1 rounded text-xs">Xóa</button></td>
                       </tr>
                     ))}
+                    {visibleSentenceList.length === 0 && (
+                      <tr><td colSpan="4" className="text-center p-4 text-gray-500">Không tìm thấy câu nào!</td></tr>
+                    )}
                   </tbody>
                 </table>
               </div>
+              
+              {/* NÚT TẢI THÊM */}
+              {visibleCount < filteredSentenceList.length && (
+                <div className="text-center mt-4">
+                  <button 
+                    onClick={() => setVisibleCount(prev => prev + 20)} 
+                    className="bg-gray-200 text-gray-700 px-6 py-2 rounded-full font-bold hover:bg-gray-300 transition shadow"
+                  >
+                    👇 Xem thêm 20 câu (Còn {filteredSentenceList.length - visibleCount} câu)
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
