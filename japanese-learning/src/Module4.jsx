@@ -1,74 +1,134 @@
 import { useState, useEffect, useMemo } from "react";
 import { playSound } from "./sound";
 
-// Đường dẫn tới FastAPI Server của bạn
 const API_URL = "http://localhost:8000/api/vocab"; 
 
 export default function Module4() {
   const [vocabList, setVocabList] = useState([]);
   
-  // State điều hướng giao diện chính
-  const [activeTab, setActiveTab] = useState("list"); // 'list', 'setup', 'quiz', 'summary'
+  const [activeTab, setActiveTab] = useState("list"); 
   const [zoomLevel, setZoomLevel] = useState(100);
 
-  // --- STATE CHO TAB "QUẢN LÝ TỪ VỰNG (LIST)" ---
+  // --- STATE CHO TAB "QUẢN LÝ TỪ VỰNG" ---
   const [word, setWord] = useState("");
-  const [meaning, setMeaning] = useState("");
+  const [meaningsInput, setMeaningsInput] = useState(""); 
+  const [notesInput, setNotesInput] = useState(""); 
+  
+  // TÍNH NĂNG MỚI: State cho tính năng Sửa & Cảnh báo trùng
+  const [editingId, setEditingId] = useState(null);
+  const [duplicateWarning, setDuplicateWarning] = useState(null);
 
   // --- STATE CHO TAB "SETUP QUIZ" ---
   const [percentRandom, setPercentRandom] = useState(20);
   const [percentHard, setPercentHard] = useState(30);
   const [recentDays, setRecentDays] = useState(2);
 
-  // --- STATE CHO TAB "PLAY QUIZ & REVIEW" ---
+  // --- STATE CHO TAB "PLAY QUIZ" ---
   const [quizQueue, setQuizQueue] = useState([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [correctCount, setCorrectCount] = useState(0);
   const [wrongCount, setWrongCount] = useState(0);
-  
-  // Lưu trạng thái toàn bộ của từng câu (để có thể quay lại câu cũ xem)
   const [quizResults, setQuizResults] = useState({});
 
-  // ==========================================
-  // LOGIC 0: LẤY DỮ LIỆU TỪ BACKEND KHI MỞ TRANG
-  // ==========================================
   useEffect(() => {
     fetch(API_URL)
       .then(res => res.json())
       .then(data => setVocabList(data))
-      .catch(err => console.error("Lỗi tải dữ liệu từ Server:", err));
+      .catch(err => console.error("Lỗi tải dữ liệu:", err));
   }, []);
 
   // ==========================================
-  // LOGIC 1: THÊM & XÓA TỪ VỰNG (GỌI API)
+  // LOGIC DANH SÁCH & NẠP TỪ (CÓ SỬA & TRÙNG LẶP)
   // ==========================================
-  const handleAddWord = async () => {
-    if (!word || !meaning) return;
-    
-    const maxDifficulty = vocabList.length > 0 ? Math.max(...vocabList.map(v => v.difficulty)) : 0;
-    const newWord = {
-      id: Date.now().toString(),
-      word: word.trim(),
-      meaning: meaning.trim(),
-      difficulty: maxDifficulty,
-      createdAt: new Date().toISOString()
-    };
+  const resetForm = () => {
+    setWord(""); setMeaningsInput(""); setNotesInput("");
+    setEditingId(null);
+    setDuplicateWarning(null);
+  };
 
+  const handleAddWord = () => {
+    if (!word || !meaningsInput) return;
+    
+    const meaningsArray = meaningsInput.split(',').map(m => m.trim()).filter(m => m !== "");
+    const normalizedWord = word.trim();
+
+    // 1. Kiểm tra trùng lặp (không phân biệt hoa thường)
+    const existingWord = vocabList.find(v => v.word.toLowerCase() === normalizedWord.toLowerCase());
+
+    // Nếu bị trùng VÀ không phải đang trong chế độ sửa chính nó
+    if (existingWord && editingId !== existingWord.id) {
+      setDuplicateWarning({
+        existingWord: existingWord,
+        pendingWord: {
+          id: existingWord.id, // Dùng lại ID cũ để ghi đè
+          word: normalizedWord,
+          meanings: meaningsArray,
+          notes: notesInput.trim(),
+          difficulty: existingWord.difficulty, // Giữ nguyên độ khó
+          createdAt: existingWord.createdAt     // Giữ nguyên ngày tạo
+        }
+      });
+      return; 
+    }
+
+    // 2. Không trùng hoặc đang sửa -> Lưu bình thường
+    if (editingId) {
+      const oldWord = vocabList.find(v => v.id === editingId);
+      saveToDb(editingId, {
+        id: editingId,
+        word: normalizedWord,
+        meanings: meaningsArray,
+        notes: notesInput.trim(),
+        difficulty: oldWord.difficulty,
+        createdAt: oldWord.createdAt
+      }, true);
+    } else {
+      const maxDifficulty = vocabList.length > 0 ? Math.max(...vocabList.map(v => v.difficulty)) : 0;
+      saveToDb(Date.now().toString(), {
+        id: Date.now().toString(),
+        word: normalizedWord,
+        meanings: meaningsArray,
+        notes: notesInput.trim(),
+        difficulty: maxDifficulty,
+        createdAt: new Date().toISOString()
+      }, false);
+    }
+  };
+
+  const saveToDb = async (id, wordData, isEdit) => {
     try {
+      // MẸO: Xóa cái cũ trước rồi POST cái mới lên để cập nhật toàn bộ thông tin
+      if (isEdit) {
+        await fetch(`${API_URL}/${id}`, { method: "DELETE" });
+      }
+      
       const response = await fetch(API_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(newWord)
+        body: JSON.stringify(wordData)
       });
       if (!response.ok) throw new Error("Lỗi khi lưu");
 
-      setVocabList([...vocabList, newWord]);
-      setWord(""); setMeaning("");
+      if (isEdit) {
+        setVocabList(vocabList.map(v => v.id === id ? wordData : v));
+      } else {
+        setVocabList([...vocabList, wordData]);
+      }
+
+      resetForm();
       playSound("click");
     } catch (error) {
       alert("Lỗi kết nối tới Server Database!");
-      console.error(error);
     }
+  };
+
+  // Hành động khi ấn "Sửa" ở Table
+  const handleEditClick = (item) => {
+    setWord(item.word);
+    setMeaningsInput(item.meanings.join(", "));
+    setNotesInput(item.notes || "");
+    setEditingId(item.id);
+    setDuplicateWarning(null);
   };
 
   const deleteWord = async (id) => {
@@ -76,14 +136,10 @@ export default function Module4() {
       const response = await fetch(`${API_URL}/${id}`, { method: "DELETE" });
       if (!response.ok) throw new Error("Lỗi khi xóa");
       setVocabList(vocabList.filter(v => v.id !== id));
-    } catch (error) {
-      alert("Không thể xóa từ này!");
-    }
+      if (editingId === id) resetForm(); // Hủy chế độ sửa nếu xóa chính nó
+    } catch (error) { alert("Không thể xóa từ này!"); }
   };
 
-  // ==========================================
-  // LOGIC 2: TÍNH TOÁN PHỔ ĐIỂM
-  // ==========================================
   const difficultyDistribution = useMemo(() => {
     const dist = {};
     vocabList.forEach(v => { dist[v.difficulty] = (dist[v.difficulty] || 0) + 1; });
@@ -91,32 +147,27 @@ export default function Module4() {
   }, [vocabList]);
 
   // ==========================================
-  // LOGIC 3: KHỞI TẠO QUIZ
+  // LOGIC QUIZ
   // ==========================================
   const startQuiz = (queue) => {
-    if (queue.length === 0) {
-      alert("Không có từ vựng nào thỏa mãn điều kiện!");
-      return;
-    }
+    if (queue.length === 0) { alert("Không có từ vựng nào thỏa mãn!"); return; }
     const shuffled = [...queue].sort(() => 0.5 - Math.random());
     setQuizQueue(shuffled);
     
-    // Khởi tạo State cho từng câu để qua lại không bị mất data
     const initialResults = {};
     shuffled.forEach((_, idx) => {
       initialResults[idx] = {
-        status: 'pending', // 'pending' | 'correct' | 'wrong_retry' | 'wrong_final'
+        status: 'pending', 
         attempts: 0,
-        buttonStatus: {}, // Lưu màu sắc của các nút gợi ý
+        buttonStatus: {}, 
         userInput: "",
         showHint: false,
-        hintOptions: []
+        hintOptions: [],
+        correctHintSelected: "" 
       };
     });
     setQuizResults(initialResults);
-    setCurrentIndex(0);
-    setCorrectCount(0);
-    setWrongCount(0);
+    setCurrentIndex(0); setCorrectCount(0); setWrongCount(0);
     setActiveTab("quiz");
   };
 
@@ -128,22 +179,29 @@ export default function Module4() {
     startQuiz(vocabList.filter(v => new Date(v.createdAt) >= cutoff));
   };
 
-  // Cập nhật State cho Câu hỏi hiện tại
   const updateCurrentQ = (updates) => {
     setQuizResults(prev => ({ ...prev, [currentIndex]: { ...prev[currentIndex], ...updates } }));
   };
 
-  // ==========================================
-  // LOGIC 4: XỬ LÝ CHẤM ĐIỂM & ĐỔI MÀU (KHÔNG ALERT)
-  // ==========================================
   const generateHints = () => {
     const currentWord = quizQueue[currentIndex];
-    let options = [currentWord.meaning];
-    let otherMeanings = vocabList.filter(v => v.id !== currentWord.id).map(v => v.meaning).sort(() => 0.5 - Math.random());
+    
+    const randomCorrectMeaning = currentWord.meanings[Math.floor(Math.random() * currentWord.meanings.length)];
+    let options = [randomCorrectMeaning];
+    
+    let otherMeanings = vocabList
+        .filter(v => v.id !== currentWord.id)
+        .flatMap(v => v.meanings)
+        .sort(() => 0.5 - Math.random());
+        
     options = [...options, ...otherMeanings.slice(0, 11)];
     while (options.length < 12) options.push("");
     
-    updateCurrentQ({ showHint: true, hintOptions: options.sort(() => 0.5 - Math.random()) });
+    updateCurrentQ({ 
+        showHint: true, 
+        hintOptions: options.sort(() => 0.5 - Math.random()),
+        correctHintSelected: randomCorrectMeaning
+    });
   };
 
   const updateDBDifficulty = async (wordObj, delta) => {
@@ -161,13 +219,15 @@ export default function Module4() {
 
   const handleCheckAnswer = (forceAnswer = null) => {
     const qData = quizResults[currentIndex];
-    if (qData.status === 'correct' || qData.status === 'wrong_final') return; // Bị khóa nếu đã làm xong
+    if (qData.status === 'correct' || qData.status === 'wrong_final') return;
 
     const currentWord = quizQueue[currentIndex];
     const answerToCheck = forceAnswer !== null ? forceAnswer : qData.userInput;
     if (!answerToCheck.trim()) return;
 
-    const isCorrect = answerToCheck.trim().toLowerCase() === currentWord.meaning.toLowerCase();
+    const normalizedInput = answerToCheck.trim().toLowerCase();
+    
+    const isCorrect = currentWord.meanings.some(m => m.toLowerCase() === normalizedInput);
     
     let newAttempts = qData.attempts;
     let newButtonStatus = { ...qData.buttonStatus };
@@ -175,19 +235,20 @@ export default function Module4() {
 
     if (isCorrect) {
       newStatus = 'correct';
-      newButtonStatus[answerToCheck] = 'correct'; // Bôi xanh ô vừa chọn
+      newButtonStatus[answerToCheck] = 'correct'; 
       playSound("correct");
       setCorrectCount(c => c + 1);
       updateDBDifficulty(currentWord, -1);
     } else {
       newAttempts += 1;
-      newButtonStatus[answerToCheck] = 'wrong'; // Bôi đỏ ô vừa chọn
+      newButtonStatus[answerToCheck] = 'wrong'; 
       playSound("wrong");
       updateDBDifficulty(currentWord, 2);
 
       if (newAttempts >= 2) {
         newStatus = 'wrong_final';
-        newButtonStatus[currentWord.meaning] = 'show-correct'; // Bôi xanh dương ô chứa đáp án chuẩn
+        const correctTarget = qData.correctHintSelected || currentWord.meanings[0];
+        newButtonStatus[correctTarget] = 'show-correct'; 
         setWrongCount(c => c + 1);
       } else {
         newStatus = 'wrong_retry';
@@ -196,37 +257,29 @@ export default function Module4() {
 
     updateCurrentQ({ status: newStatus, attempts: newAttempts, buttonStatus: newButtonStatus, userInput: answerToCheck });
 
-    // Tự động chuyển câu nếu đúng hoặc đã sai 2 lần
     if (newStatus === 'correct' || newStatus === 'wrong_final') {
       const answeredIndex = currentIndex;
       setTimeout(() => {
-        // Chỉ tự động nhảy nếu người dùng chưa tự bấm nút chuyển câu khác
         setCurrentIndex(curr => {
           if (curr === answeredIndex && curr + 1 < quizQueue.length) return curr + 1;
           return curr;
         });
-        
         if (answeredIndex + 1 === quizQueue.length) {
           playSound("finish");
           setActiveTab("summary");
         }
-      }, 1500); // Đợi 1.5s để người dùng nhìn rõ màu đáp án
+      }, 2500);
     }
   };
 
   const handleEndEarly = () => { playSound("finish"); setActiveTab("summary"); };
   const replayQuiz = () => startQuiz(quizQueue);
 
-  // ==========================================
-  // GIAO DIỆN
-  // ==========================================
   const qData = quizResults[currentIndex] || {};
   const isLocked = qData.status === 'correct' || qData.status === 'wrong_final';
 
   return (
     <div className="flex flex-col h-[85vh] bg-gray-50 border rounded-xl overflow-hidden relative shadow-lg">
-      
-      {/* --- THANH ZOOM GIAO DIỆN --- */}
       <div className="bg-gray-800 text-white p-2 flex justify-between items-center z-10 shrink-0">
         <span className="font-bold text-sm">Kho Từ Vựng (Tổng: {vocabList.length})</span>
         <div className="flex gap-2 items-center">
@@ -237,14 +290,12 @@ export default function Module4() {
         </div>
       </div>
 
-      {/* --- KHUNG SCROLL VÀ ZOOM --- */}
       <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 relative origin-top">
         <div style={{ transform: `scale(${zoomLevel / 100})`, transformOrigin: 'top center', transition: 'transform 0.2s ease' }} className="max-w-2xl mx-auto w-full pb-10">
           
-          {/* MENU ĐIỀU HƯỚNG TAB */}
           <div className="flex flex-wrap gap-2 mb-6 border-b pb-2">
-            <button onClick={() => setActiveTab("list")} className={`px-4 py-2 font-bold rounded transition ${activeTab === 'list' ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`}>Danh sách & Nạp từ</button>
-            <button onClick={() => setActiveTab("setup")} className={`px-4 py-2 font-bold rounded transition ${activeTab === 'setup' ? 'bg-orange-600 text-white' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`}>Chế độ Ôn tập</button>
+            <button onClick={() => setActiveTab("list")} className={`px-4 py-2 font-bold rounded transition ${activeTab === 'list' ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-700'}`}>Danh sách & Nạp từ</button>
+            <button onClick={() => setActiveTab("setup")} className={`px-4 py-2 font-bold rounded transition ${activeTab === 'setup' ? 'bg-orange-600 text-white' : 'bg-gray-200 text-gray-700'}`}>Chế độ Ôn tập</button>
             {activeTab === "quiz" && <button className="px-4 py-2 font-bold rounded bg-purple-600 text-white animate-pulse shadow-md">Đang làm bài...</button>}
             {activeTab === "summary" && <button className="px-4 py-2 font-bold rounded bg-teal-600 text-white">Review Kết Quả</button>}
           </div>
@@ -252,31 +303,81 @@ export default function Module4() {
           {/* TAB 1: DANH SÁCH & NẠP TỪ */}
           {activeTab === "list" && (
             <div className="bg-white p-4 rounded-xl shadow">
-              <div className="flex gap-2 mb-6">
-                <input className="border-2 p-2 flex-1 rounded focus:border-blue-500 outline-none transition" placeholder="Từ tiếng Nhật (Kanji/Kana)" value={word} onChange={e => setWord(e.target.value)} />
-                <input className="border-2 p-2 flex-1 rounded focus:border-blue-500 outline-none transition" placeholder="Nghĩa tiếng Việt" value={meaning} onChange={e => setMeaning(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleAddWord()} />
-                <button onClick={handleAddWord} className="bg-blue-600 text-white px-6 rounded font-bold hover:bg-blue-700 transition">Thêm</button>
+              
+              {/* VÙNG NHẬP LIỆU */}
+              <div className={`flex flex-col gap-3 mb-6 p-4 rounded-lg border-2 ${editingId ? 'bg-yellow-50 border-yellow-300' : 'bg-gray-50 border-gray-200'}`}>
+                {editingId && <div className="text-yellow-700 font-bold text-sm mb-1">✏️ ĐANG CHỈNH SỬA TỪ VỰNG...</div>}
+                
+                <div className="flex gap-2">
+                  <input className="border p-2 flex-1 rounded focus:border-blue-500 outline-none shadow-sm" placeholder="Từ vựng (Kanji/Kana)" value={word} onChange={e => setWord(e.target.value)} disabled={editingId} />
+                  <input className="border p-2 flex-1 rounded focus:border-blue-500 outline-none shadow-sm" placeholder="Các ý nghĩa (cách nhau bởi dấu phẩy)" value={meaningsInput} onChange={e => setMeaningsInput(e.target.value)} />
+                </div>
+                
+                <div className="flex gap-2">
+                  <input className="border p-2 flex-1 rounded focus:border-blue-500 outline-none shadow-sm" placeholder="Ghi chú thêm (VD: Âm On/Kun, Ngữ cảnh...)" value={notesInput} onChange={e => setNotesInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleAddWord()} />
+                  
+                  {editingId ? (
+                    <div className="flex gap-2">
+                      <button onClick={handleAddWord} className="bg-yellow-500 text-white px-6 rounded font-bold hover:bg-yellow-600 transition shadow-md">Cập nhật</button>
+                      <button onClick={resetForm} className="bg-gray-400 text-white px-4 rounded font-bold hover:bg-gray-500 transition shadow-md">Hủy</button>
+                    </div>
+                  ) : (
+                    <button onClick={handleAddWord} className="bg-blue-600 text-white px-8 rounded font-bold hover:bg-blue-700 transition shadow-md">Thêm</button>
+                  )}
+                </div>
               </div>
 
+              {/* VÙNG CẢNH BÁO TRÙNG LẶP */}
+              {duplicateWarning && (
+                <div className="mb-6 bg-red-50 border-2 border-red-300 rounded-lg p-4 animate-fade-in-up">
+                  <h3 className="text-red-700 font-bold text-lg mb-2">⚠️ Từ này đã có trong hệ thống!</h3>
+                  <div className="grid grid-cols-2 gap-4 text-sm mb-4">
+                    <div className="bg-white p-3 rounded border">
+                      <p className="font-bold text-gray-500 border-b pb-1 mb-2">Đang có (Cũ)</p>
+                      <p><span className="font-medium">Từ:</span> {duplicateWarning.existingWord.word}</p>
+                      <p><span className="font-medium">Nghĩa:</span> {duplicateWarning.existingWord.meanings.join(", ")}</p>
+                      <p><span className="font-medium">Ghi chú:</span> {duplicateWarning.existingWord.notes || "(Không)"}</p>
+                    </div>
+                    <div className="bg-white p-3 rounded border border-blue-200 shadow-inner">
+                      <p className="font-bold text-blue-600 border-b pb-1 mb-2">Đang nhập (Mới)</p>
+                      <p><span className="font-medium">Từ:</span> {duplicateWarning.pendingWord.word}</p>
+                      <p><span className="font-medium">Nghĩa:</span> {duplicateWarning.pendingWord.meanings.join(", ")}</p>
+                      <p><span className="font-medium">Ghi chú:</span> {duplicateWarning.pendingWord.notes || "(Không)"}</p>
+                    </div>
+                  </div>
+                  <div className="flex gap-3 justify-end">
+                    <button onClick={resetForm} className="px-4 py-2 border-2 border-gray-300 text-gray-600 font-bold rounded-lg hover:bg-gray-100 transition">Giữ cái cũ, Hủy bỏ</button>
+                    <button onClick={() => saveToDb(duplicateWarning.existingWord.id, duplicateWarning.pendingWord, true)} className="px-4 py-2 bg-red-600 text-white font-bold rounded-lg hover:bg-red-700 shadow-md transition">Xóa cũ, Lưu cái mới</button>
+                  </div>
+                </div>
+              )}
+
+              {/* BẢNG TỪ VỰNG */}
               <div className="overflow-x-auto border rounded">
                 <table className="w-full text-left text-sm">
                   <thead className="bg-gray-100 border-b">
                     <tr>
                       <th className="p-3">Từ vựng</th>
-                      <th className="p-3">Ý nghĩa</th>
+                      <th className="p-3">Ý nghĩa & Ghi chú</th>
                       <th className="p-3 text-center">Độ khó</th>
-                      <th className="p-3 text-center hidden sm:table-cell">Ngày tạo</th>
-                      <th className="p-3 text-center">Xóa</th>
+                      <th className="p-3 text-center">Hành động</th>
                     </tr>
                   </thead>
                   <tbody>
                     {[...vocabList].sort((a,b) => b.difficulty - a.difficulty).map(v => (
-                      <tr key={v.id} className="hover:bg-gray-50 border-b last:border-0 transition">
+                      <tr key={v.id} className={`border-b last:border-0 transition ${editingId === v.id ? 'bg-yellow-50' : 'hover:bg-gray-50'}`}>
                         <td className="p-3 font-bold text-lg text-gray-800">{v.word}</td>
-                        <td className="p-3 text-gray-600">{v.meaning}</td>
+                        <td className="p-3">
+                          <p className="font-semibold text-blue-700">{v.meanings.join(", ")}</p>
+                          {v.notes && <p className="text-gray-500 text-xs italic mt-1">📝 {v.notes}</p>}
+                        </td>
                         <td className="p-3 text-center"><span className={`px-2 py-1 rounded font-bold text-xs ${v.difficulty > 3 ? 'bg-red-100 text-red-700' : v.difficulty > 0 ? 'bg-yellow-100 text-yellow-700' : 'bg-green-100 text-green-700'}`}>Điểm: {v.difficulty}</span></td>
-                        <td className="p-3 text-center text-gray-400 text-xs hidden sm:table-cell">{new Date(v.createdAt).toLocaleDateString()}</td>
-                        <td className="p-3 text-center"><button onClick={() => deleteWord(v.id)} className="text-red-500 hover:text-white hover:bg-red-500 border border-red-500 px-2 py-1 rounded text-xs transition">Xóa</button></td>
+                        <td className="p-3 text-center">
+                          <div className="flex justify-center gap-2">
+                            <button onClick={() => handleEditClick(v)} className="text-blue-500 hover:bg-blue-500 hover:text-white border border-blue-500 px-2 py-1 rounded text-xs transition">Sửa</button>
+                            <button onClick={() => deleteWord(v.id)} className="text-red-500 hover:bg-red-500 hover:text-white border border-red-500 px-2 py-1 rounded text-xs transition">Xóa</button>
+                          </div>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -343,28 +444,24 @@ export default function Module4() {
             </div>
           )}
 
-          {/* TAB 3: PLAY QUIZ (GIAO DIỆN LÀM BÀI) */}
+          {/* TAB 3: QUIZ */}
           {activeTab === "quiz" && quizQueue.length > 0 && (
             <div className="bg-white p-6 rounded-xl shadow-lg border-2 border-purple-200">
-              
-              <div className="flex justify-between items-center border-b border-gray-100 pb-4 mb-6">
-                <div className="font-bold text-gray-500">
-                  Câu: <span className="text-2xl text-purple-700 mx-1">{currentIndex + 1}</span> / {quizQueue.length}
-                </div>
+              <div className="flex justify-between items-center border-b pb-4 mb-6">
+                <div className="font-bold text-gray-500">Câu: <span className="text-2xl text-purple-700 mx-1">{currentIndex + 1}</span> / {quizQueue.length}</div>
                 <div className="flex gap-4 items-center">
                   <div className="flex gap-4 font-bold text-sm bg-gray-50 px-4 py-2 rounded-full border">
                     <span className="text-green-600">✅ {correctCount}</span><span className="text-gray-300">|</span><span className="text-red-500">❌ {wrongCount}</span>
                   </div>
-                  <button onClick={handleEndEarly} className="text-sm bg-red-100 text-red-600 hover:bg-red-200 px-3 py-1 rounded font-bold transition">Kết thúc sớm</button>
+                  <button onClick={handleEndEarly} className="text-sm bg-red-100 text-red-600 px-3 py-1 rounded font-bold">Kết thúc sớm</button>
                 </div>
               </div>
 
               <div className="text-center mb-8">
-                <p className="text-gray-400 font-medium mb-3 uppercase tracking-wider text-sm">Viết nghĩa tiếng Việt của từ sau:</p>
+                <p className="text-gray-400 font-medium mb-3 uppercase tracking-wider text-sm">Viết một nghĩa tiếng Việt của từ sau:</p>
                 <h1 className="text-7xl font-black text-gray-800 tracking-tight">{quizQueue[currentIndex].word}</h1>
               </div>
 
-              {/* Ô TỰ LUẬN (Thay đổi màu nền nếu đúng/sai mà không dùng gợi ý) */}
               <div className="flex flex-col gap-2 max-w-lg mx-auto mb-6">
                 <div className="flex gap-3">
                   <input 
@@ -373,55 +470,60 @@ export default function Module4() {
                     onChange={e => updateCurrentQ({ userInput: e.target.value })}
                     onKeyDown={e => e.key === 'Enter' && handleCheckAnswer()}
                     disabled={isLocked}
-                    placeholder="Nhập đáp án của bạn..." 
+                    placeholder="Nhập 1 ý nghĩa của từ..." 
                     className={`flex-1 border-2 p-4 rounded-xl text-lg font-medium outline-none transition
                       ${qData.status === 'correct' ? 'border-green-500 bg-green-50 text-green-700' : ''}
-                      ${qData.status === 'wrong_final' ? 'border-red-500 bg-red-50 text-red-700' : 'border-gray-300 focus:border-purple-500'}
+                      ${qData.status === 'wrong_final' ? 'border-red-500 bg-red-50 text-red-700' : 'border-gray-300'}
                       ${isLocked ? 'cursor-not-allowed' : ''}
                     `}
                     autoFocus
                   />
-                  <button onClick={() => handleCheckAnswer(null)} disabled={isLocked} className="bg-purple-600 hover:bg-purple-700 disabled:bg-gray-400 text-white px-8 rounded-xl font-bold transition shadow-md">
+                  <button onClick={() => handleCheckAnswer(null)} disabled={isLocked} className="bg-purple-600 hover:bg-purple-700 disabled:bg-gray-400 text-white px-8 rounded-xl font-bold">
                     Kiểm tra
                   </button>
                 </div>
-                
-                {/* Hiện đáp án chuẩn nếu Tự luận bị sai 2 lần mà không bật Gợi ý */}
-                {qData.status === 'wrong_final' && !qData.showHint && (
-                  <div className="text-center mt-2 text-blue-700 font-bold bg-blue-50 border border-blue-200 py-2 rounded-lg animate-pulse">
-                    👉 Đáp án đúng: {quizQueue[currentIndex].meaning}
-                  </div>
-                )}
               </div>
 
-              {!qData.showHint && (
+              {/* BẢNG THÔNG TIN TỪ VỰNG KHI ĐÚNG HOẶC SAI 2 LẦN */}
+              {(qData.status === 'correct' || qData.status === 'wrong_final') && (
+                <div className={`mt-4 p-5 rounded-xl border animate-fade-in-up
+                    ${qData.status === 'correct' ? 'bg-green-50 border-green-200' : 'bg-red-50 border-red-200'}
+                `}>
+                    <p className="font-bold text-gray-800 text-lg mb-2">
+                        {qData.status === 'correct' ? '🎉 Chính xác!' : '😢 Rất tiếc, đáp án là:'}
+                    </p>
+                    <div className="space-y-1">
+                        <p className="text-blue-800 font-medium">📖 Các ý nghĩa: <span className="font-bold">{quizQueue[currentIndex].meanings.join(" / ")}</span></p>
+                        {quizQueue[currentIndex].notes && (
+                            <p className="text-gray-700">📝 Ghi chú: {quizQueue[currentIndex].notes}</p>
+                        )}
+                    </div>
+                </div>
+              )}
+
+              {!qData.showHint && !isLocked && (
                 <div className="text-center mt-4">
-                  <button onClick={generateHints} className="text-sm bg-yellow-50 text-yellow-700 border border-yellow-200 px-6 py-2 rounded-full font-bold hover:bg-yellow-100 transition shadow-sm">
-                    💡 Cần gợi ý? (Hiển thị 12 lựa chọn)
+                  <button onClick={generateHints} className="text-sm bg-yellow-50 text-yellow-700 border border-yellow-200 px-6 py-2 rounded-full font-bold">
+                    💡 Cần gợi ý?
                   </button>
                 </div>
               )}
 
-              {/* BẢNG 12 GỢI Ý ĐỔI MÀU LOGIC */}
+              {/* 12 GỢI Ý */}
               {qData.showHint && (
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 mt-6">
                   {qData.hintOptions.map((opt, idx) => {
-                    // Logic màu sắc thông minh
-                    let btnClass = "bg-white border-2 border-gray-100 text-gray-700 hover:border-purple-300 hover:bg-purple-50";
-                    if (qData.buttonStatus[opt] === 'correct') {
-                      btnClass = "bg-green-500 text-white border-green-600 font-bold scale-105"; // Chọn đúng: Xanh lá
-                    } else if (qData.buttonStatus[opt] === 'wrong') {
-                      btnClass = "bg-red-500 text-white border-red-600 opacity-60"; // Chọn sai: Đỏ mờ
-                    } else if (qData.buttonStatus[opt] === 'show-correct') {
-                      btnClass = "bg-blue-500 text-white border-blue-600 font-bold shadow-lg ring-4 ring-blue-300 scale-105 animate-pulse"; // Đáp án đúng khi tạch 2 lần: Xanh dương nháy sáng
-                    }
+                    let btnClass = "bg-white border-2 border-gray-100 text-gray-700";
+                    if (qData.buttonStatus[opt] === 'correct') btnClass = "bg-green-500 text-white border-green-600 font-bold scale-105"; 
+                    else if (qData.buttonStatus[opt] === 'wrong') btnClass = "bg-red-500 text-white border-red-600 opacity-60"; 
+                    else if (qData.buttonStatus[opt] === 'show-correct') btnClass = "bg-blue-500 text-white border-blue-600 font-bold shadow-lg ring-4 ring-blue-300 scale-105 animate-pulse"; 
 
                     return opt ? (
                       <button 
                         key={idx} 
                         disabled={isLocked}
                         onClick={() => { updateCurrentQ({ userInput: opt }); handleCheckAnswer(opt); }}
-                        className={`p-4 rounded-xl shadow-sm text-sm font-medium transition ${btnClass} ${isLocked ? 'cursor-not-allowed' : ''}`}
+                        className={`p-4 rounded-xl shadow-sm text-sm font-medium transition hover:border-purple-300 ${btnClass} ${isLocked ? 'cursor-not-allowed' : ''}`}
                       >
                         {opt}
                       </button>
@@ -432,41 +534,28 @@ export default function Module4() {
                 </div>
               )}
 
-              {/* --- ĐIỀU HƯỚNG CÂU HỎI QUA LẠI --- */}
+              {/* --- ĐIỀU HƯỚNG --- */}
               <div className="flex justify-between items-center mt-8 pt-4 border-t border-gray-100">
-                <button 
-                  onClick={() => setCurrentIndex(prev => prev - 1)} 
-                  disabled={currentIndex === 0}
-                  className="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg font-bold hover:bg-gray-300 disabled:opacity-40 transition"
-                >
-                  ← Câu trước
-                </button>
-                <button 
-                  onClick={() => setCurrentIndex(prev => prev + 1)} 
-                  disabled={currentIndex === quizQueue.length - 1}
-                  className="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg font-bold hover:bg-gray-300 disabled:opacity-40 transition"
-                >
-                  Câu tiếp →
-                </button>
+                <button onClick={() => setCurrentIndex(prev => prev - 1)} disabled={currentIndex === 0} className="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg font-bold disabled:opacity-40">← Câu trước</button>
+                <button onClick={() => setCurrentIndex(prev => prev + 1)} disabled={currentIndex === quizQueue.length - 1} className="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg font-bold disabled:opacity-40">Câu tiếp →</button>
               </div>
 
             </div>
           )}
 
-          {/* TAB 4: SUMMARY & REVIEW */}
+          {/* TAB 4: SUMMARY */}
           {activeTab === "summary" && (
             <div className="bg-white p-6 rounded-xl shadow-lg border-2 border-teal-200">
               <h2 className="text-2xl font-black text-center text-teal-700 mb-6">🎉 TỔNG KẾT BÀI TẬP 🎉</h2>
-              
               <div className="flex justify-center gap-6 mb-8">
                 <div className="bg-green-50 border border-green-200 p-4 rounded-xl text-center min-w-[100px]"><p className="text-green-700 font-bold text-3xl">{correctCount}</p><p className="text-green-600 text-sm">Đúng</p></div>
                 <div className="bg-red-50 border border-red-200 p-4 rounded-xl text-center min-w-[100px]"><p className="text-red-700 font-bold text-3xl">{wrongCount}</p><p className="text-red-600 text-sm">Sai</p></div>
               </div>
-
+              
               <div className="overflow-x-auto border rounded-lg mb-6 max-h-[40vh] overflow-y-auto">
                 <table className="w-full text-left text-sm">
                   <thead className="bg-teal-50 sticky top-0 border-b border-teal-100">
-                    <tr><th className="p-3">Từ vựng</th><th className="p-3">Đáp án chuẩn</th><th className="p-3">Đã nhập</th><th className="p-3 text-center">Kết quả</th></tr>
+                    <tr><th className="p-3">Từ vựng</th><th className="p-3">Các Ý Nghĩa</th><th className="p-3 text-center">Kết quả</th></tr>
                   </thead>
                   <tbody>
                     {quizQueue.map((item, idx) => {
@@ -475,8 +564,10 @@ export default function Module4() {
                       return (
                         <tr key={idx} className="border-b last:border-0 hover:bg-gray-50">
                           <td className="p-3 font-bold text-lg">{item.word}</td>
-                          <td className="p-3 text-teal-700 font-medium">{item.meaning}</td>
-                          <td className="p-3">{isSkipped ? <span className="text-gray-400 italic">Chưa chốt</span> : <span className={res.status === 'correct' ? "text-green-600" : "text-red-500 line-through"}>{res.userInput}</span>}</td>
+                          <td className="p-3">
+                              <p className="text-teal-700 font-medium">{item.meanings.join(" / ")}</p>
+                              {item.notes && <p className="text-gray-400 text-xs mt-1">{item.notes}</p>}
+                          </td>
                           <td className="p-3 text-center text-xl">{isSkipped ? "⏭️" : (res.status === 'correct' ? "✅" : "❌")}</td>
                         </tr>
                       );
@@ -486,8 +577,8 @@ export default function Module4() {
               </div>
 
               <div className="flex gap-3 justify-center">
-                <button onClick={replayQuiz} className="bg-teal-600 text-white px-6 py-3 rounded-lg font-bold hover:bg-teal-700 transition shadow-md flex-1 sm:flex-none">🔄 Chơi lại ván này</button>
-                <button onClick={() => setActiveTab("setup")} className="bg-orange-100 text-orange-700 border border-orange-200 px-6 py-3 rounded-lg font-bold hover:bg-orange-200 transition flex-1 sm:flex-none">⚙️ Tạo ván mới</button>
+                <button onClick={replayQuiz} className="bg-teal-600 text-white px-6 py-3 rounded-lg font-bold">🔄 Chơi lại ván này</button>
+                <button onClick={() => setActiveTab("setup")} className="bg-orange-100 text-orange-700 border px-6 py-3 rounded-lg font-bold">⚙️ Tạo ván mới</button>
               </div>
             </div>
           )}
